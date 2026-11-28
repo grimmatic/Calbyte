@@ -11,6 +11,17 @@ class CalorieRepository(context: Context) {
         get() = prefs.getInt("budget", 2000)
         set(value) { prefs.edit().putInt("budget", value).apply() }
 
+    fun loadWeights(): Map<String, Double> {
+        val o = JSONObject(prefs.getString("weights", "{}") ?: "{}")
+        return o.keys().asSequence().associateWith { o.getDouble(it) }
+    }
+
+    fun saveWeights(map: Map<String, Double>) {
+        val o = JSONObject()
+        map.forEach { (date, kg) -> o.put(date, kg) }
+        prefs.edit().putString("weights", o.toString()).apply()
+    }
+
     fun loadEntries(): List<FoodEntry> {
         val arr = JSONArray(prefs.getString("entries", "[]") ?: "[]")
         return List(arr.length()) { i ->

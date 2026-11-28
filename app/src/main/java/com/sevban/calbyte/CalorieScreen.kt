@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,18 +28,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import java.util.Locale
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val trLocale: Locale = Locale.forLanguageTag("tr-TR")
+internal val trLocale: Locale = Locale.forLanguageTag("tr-TR")
+
 private const val PAGE_COUNT = 100_000
 private const val START_PAGE = 50_000
 private val fullFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", trLocale)
+
+private enum class Screen { DAY, MONTH, WEIGHT }
 
 private fun dateLabel(date: LocalDate): String {
     val today = LocalDate.now()
@@ -56,27 +58,32 @@ private fun dateLabel(date: LocalDate): String {
 
 @Composable
 fun CalorieScreen(vm: CalorieViewModel) {
-    var showMonth by remember { mutableStateOf(false) }
+    var screen by remember { mutableStateOf(Screen.DAY) }
 
+    BackHandler(enabled = screen != Screen.DAY) { screen = Screen.DAY }
 
-    BackHandler(enabled = showMonth) { showMonth = false }
-
-    if (showMonth) {
-        MonthScreen(
+    when (screen) {
+        Screen.DAY -> DayScreen(
             vm = vm,
-            onPickDay = { vm.selectDate(it); showMonth = false },
-            onClose = { showMonth = false }
+            onOpenMonth = { screen = Screen.MONTH },
+            onOpenWeight = { screen = Screen.WEIGHT }
         )
-    } else {
-        DayScreen(vm, onOpenMonth = { showMonth = true })
+        Screen.MONTH -> MonthScreen(
+            vm = vm,
+            onPickDay = { vm.selectDate(it); screen = Screen.DAY },
+            onOpenWeight = { screen = Screen.WEIGHT }
+        )
+        Screen.WEIGHT -> WeightScreen(vm = vm, onClose = { screen = Screen.DAY })
     }
 }
 
+
 @Composable
-private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
+private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit, onOpenWeight: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showBudget by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FoodEntry?>(null) }
+    var weightEditDate by remember { mutableStateOf<LocalDate?>(null) }
 
     val base = remember { LocalDate.now() }
     fun pageFor(date: LocalDate) = START_PAGE + ChronoUnit.DAYS.between(base, date).toInt()
@@ -130,6 +137,13 @@ private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
             ) {
                 item { Text(date.format(fullFmt), style = MaterialTheme.typography.titleSmall) }
                 item { BudgetCard(items, vm.budget) { showBudget = true } }
+                item {
+                    WeightCard(
+                        weight = vm.weights[date.toString()],
+                        onEdit = { weightEditDate = date },
+                        onOpenChart = onOpenWeight
+                    )
+                }
                 Meal.entries.forEach { meal ->
                     item(key = meal.name) {
                         MealSection(
@@ -179,8 +193,16 @@ private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
             onSave = { vm.updateBudget(it); showBudget = false }
         )
     }
-}
 
+    weightEditDate?.let { d ->
+        WeightDialog(
+            initial = vm.weights[d.toString()],
+            onDismiss = { weightEditDate = null },
+            onSave = { vm.setWeight(d, it); weightEditDate = null },
+            onDelete = { vm.removeWeight(d); weightEditDate = null }
+        )
+    }
+}
 
 @Composable
 private fun BudgetCard(day: List<FoodEntry>, budget: Int, onEdit: () -> Unit) {
@@ -256,13 +278,15 @@ private fun MealSection(
 }
 
 
-
 @Composable
-private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, onClose: () -> Unit) {
+private fun MonthScreen(
+    vm: CalorieViewModel,
+    onPickDay: (LocalDate) -> Unit,
+    onOpenWeight: () -> Unit
+) {
     val ym = vm.visibleMonth
     val totals = vm.kcalByDate()
     val today = LocalDate.now()
-
 
     val offset = ym.atDay(1).dayOfWeek.value - 1
     val cells: List<LocalDate?> =
@@ -273,10 +297,15 @@ private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, on
         .map { totals[ym.atDay(it).toString()] ?: 0 }
         .filter { it > 0 }
     val avg = if (recorded.isEmpty()) 0 else recorded.sum() / recorded.size
+    val weightDays = (1..ym.lengthOfMonth()).count { vm.weights.containsKey(ym.atDay(it).toString()) }
 
     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
         Column(
-            modifier = Modifier.padding(padding).padding(horizontal = 12.dp).fillMaxSize(),
+            modifier = Modifier
+                .padding(padding)
+                .padding(horizontal = 12.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -313,6 +342,7 @@ private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, on
                         DayCell(
                             date = d,
                             kcal = d?.let { totals[it.toString()] } ?: 0,
+                            weight = d?.let { vm.weights[it.toString()] },
                             budget = vm.budget,
                             isToday = d == today,
                             isSelected = d == vm.selectedDate,
@@ -325,17 +355,19 @@ private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, on
 
             Spacer(Modifier.height(4.dp))
             Text(
-                "Kayıtlı ${recorded.size} gün · günlük ortalama $avg kcal",
+                "Kalori kaydı ${recorded.size} gün · günlük ortalama $avg kcal",
                 style = MaterialTheme.typography.bodyMedium
             )
+            Text("Kilo kaydı $weightDays gün", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Kırmızı: bütçe aşıldı",
+                "Kırmızı kalori: bütçe aşıldı · renkli kg: kilo kaydı",
                 style = MaterialTheme.typography.labelSmall
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onPickDay(today) }) { Text("Bugüne git") }
-                TextButton(onClick = onClose) { Text("Kapat") }
+                OutlinedButton(onClick = onOpenWeight) { Text("Kilo grafiği") }
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -344,6 +376,7 @@ private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, on
 private fun DayCell(
     date: LocalDate?,
     kcal: Int,
+    weight: Double?,
     budget: Int,
     isToday: Boolean,
     isSelected: Boolean,
@@ -351,11 +384,11 @@ private fun DayCell(
     modifier: Modifier = Modifier
 ) {
     if (date == null) {
-        Spacer(modifier.height(60.dp))
+        Spacer(modifier.height(68.dp))
         return
     }
     val shape = RoundedCornerShape(10.dp)
-    var m = modifier.height(60.dp).padding(2.dp).clip(shape)
+    var m = modifier.height(68.dp).padding(2.dp).clip(shape)
     if (isToday) m = m.background(MaterialTheme.colorScheme.primaryContainer)
     if (isSelected) m = m.border(2.dp, MaterialTheme.colorScheme.primary, shape)
 
@@ -372,13 +405,21 @@ private fun DayCell(
             Text(
                 kcal.toString(),
                 style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
                 color = if (kcal > budget) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        if (weight != null) {
+            Text(
+                "${fmtKg(weight)}kg",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                color = MaterialTheme.colorScheme.tertiary
+            )
+        }
     }
 }
-
 
 
 @Composable
@@ -392,7 +433,6 @@ private fun NumberField(label: String, value: String, onChange: (String) -> Unit
         modifier = modifier
     )
 }
-
 
 @Composable
 private fun EntryDialog(

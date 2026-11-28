@@ -19,6 +19,8 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var visibleMonth by mutableStateOf(YearMonth.now())
         private set
+    var weights by mutableStateOf(repo.loadWeights())
+        private set
 
     val dayEntries: List<FoodEntry>
         get() = entries.filter { it.date == selectedDate.toString() }
@@ -65,4 +67,14 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
 
     fun entriesOn(date: LocalDate): List<FoodEntry> =
         entries.filter { it.date == date.toString() }
+
+    fun setWeight(date: LocalDate, kg: Double) {
+        weights = weights + (date.toString() to kg)
+        repo.saveWeights(weights)
+    }
+
+    fun removeWeight(date: LocalDate) {
+        weights = weights - date.toString()
+        repo.saveWeights(weights)
+    }
 }
