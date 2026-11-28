@@ -1,0 +1,457 @@
+package com.sevban.calbyte
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val trLocale: Locale = Locale.forLanguageTag("tr-TR")
+
+@Composable
+fun CalorieScreen(vm: CalorieViewModel) {
+    var showMonth by remember { mutableStateOf(false) }
+
+
+    BackHandler(enabled = showMonth) { showMonth = false }
+
+    if (showMonth) {
+        MonthScreen(
+            vm = vm,
+            onPickDay = { vm.selectDate(it); showMonth = false },
+            onClose = { showMonth = false }
+        )
+    } else {
+        DayScreen(vm, onOpenMonth = { showMonth = true })
+    }
+}
+
+
+
+@Composable
+private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
+    var showAdd by remember { mutableStateOf(false) }
+    var showBudget by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<FoodEntry?>(null) }
+
+    val day = vm.dayEntries
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showAdd = true },
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("Kalori ekle") }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                DateBar(
+                    date = vm.selectedDate,
+                    onPrev = { vm.shiftDay(-1) },
+                    onNext = { vm.shiftDay(1) },
+                    onOpenMonth = onOpenMonth
+                )
+            }
+            item { BudgetCard(day, vm.budget) { showBudget = true } }
+            Meal.entries.forEach { meal ->
+                item(key = meal.name) {
+                    MealSection(
+                        meal = meal,
+                        items = day.filter { it.meal == meal },
+                        onEdit = { editing = it },
+                        onDelete = vm::deleteEntry
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(72.dp)) }
+        }
+    }
+
+    if (showAdd) {
+        EntryDialog(
+            initial = null,
+            onDismiss = { showAdd = false },
+            onSave = { meal, name, kcal, p, c, f ->
+                vm.addEntry(meal, name, kcal, p, c, f)
+                showAdd = false
+            }
+        )
+    }
+
+    editing?.let { e ->
+        EntryDialog(
+            initial = e,
+            onDismiss = { editing = null },
+            onSave = { meal, name, kcal, p, c, f ->
+                vm.updateEntry(
+                    e.copy(
+                        meal = meal,
+                        name = name.ifBlank { meal.label },
+                        kcal = kcal, protein = p, carbs = c, fat = f
+                    )
+                )
+                editing = null
+            }
+        )
+    }
+
+    if (showBudget) {
+        BudgetDialog(
+            current = vm.budget,
+            onDismiss = { showBudget = false },
+            onSave = { vm.updateBudget(it); showBudget = false }
+        )
+    }
+}
+
+@Composable
+private fun DateBar(
+    date: LocalDate,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onOpenMonth: () -> Unit
+) {
+    val today = LocalDate.now()
+    val shortFmt = DateTimeFormatter.ofPattern("d MMMM", trLocale)
+    val fullFmt = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", trLocale)
+    val label = when (date) {
+        today -> "Bugün"
+        today.minusDays(1) -> "Dün · ${date.format(shortFmt)}"
+        today.plusDays(1) -> "Yarın · ${date.format(shortFmt)}"
+        else -> date.format(fullFmt)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Önceki gün") }
+        TextButton(onClick = onOpenMonth) {
+            Text("$label ▾", style = MaterialTheme.typography.titleMedium)
+        }
+        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Sonraki gün") }
+    }
+}
+
+@Composable
+private fun BudgetCard(day: List<FoodEntry>, budget: Int, onEdit: () -> Unit) {
+    val consumed = day.sumOf { it.kcal }
+    val remaining = budget - consumed
+    val over = remaining < 0
+    val progress = if (budget > 0) (consumed.toFloat() / budget).coerceIn(0f, 1f) else 0f
+    val color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("$consumed / $budget kcal", style = MaterialTheme.typography.headlineSmall)
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(10.dp),
+                color = color
+            )
+            Text(
+                if (over) "${-remaining} kcal aşıldı" else "$remaining kcal kaldı",
+                color = color,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                "Protein ${day.sumOf { it.protein }}g · Karb ${day.sumOf { it.carbs }}g · Yağ ${day.sumOf { it.fat }}g",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text("Bütçeyi değiştirmek için dokun", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun MealSection(
+    meal: Meal,
+    items: List<FoodEntry>,
+    onEdit: (FoodEntry) -> Unit,
+    onDelete: (Long) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(meal.label, style = MaterialTheme.typography.titleMedium)
+                Text("${items.sumOf { it.kcal }} kcal", style = MaterialTheme.typography.titleMedium)
+            }
+            if (items.isEmpty()) {
+                Text("Henüz bir şey yok", style = MaterialTheme.typography.bodySmall)
+            }
+            items.forEach { e ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(e.name)
+                        if (e.protein + e.carbs + e.fat > 0) {
+                            Text(
+                                "P ${e.protein}g · K ${e.carbs}g · Y ${e.fat}g",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    Text("${e.kcal} kcal")
+                    IconButton(onClick = { onEdit(e) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Düzenle")
+                    }
+                    IconButton(onClick = { onDelete(e.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Sil")
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+
+@Composable
+private fun MonthScreen(vm: CalorieViewModel, onPickDay: (LocalDate) -> Unit, onClose: () -> Unit) {
+    val ym = vm.visibleMonth
+    val totals = vm.kcalByDate()
+    val today = LocalDate.now()
+
+
+    val offset = ym.atDay(1).dayOfWeek.value - 1
+    val cells: List<LocalDate?> =
+        List<LocalDate?>(offset) { null } + (1..ym.lengthOfMonth()).map { ym.atDay(it) }
+    val padded: List<LocalDate?> = cells + List<LocalDate?>((7 - cells.size % 7) % 7) { null }
+
+    val recorded = (1..ym.lengthOfMonth())
+        .map { totals[ym.atDay(it).toString()] ?: 0 }
+        .filter { it > 0 }
+    val avg = if (recorded.isEmpty()) 0 else recorded.sum() / recorded.size
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+        Column(
+            modifier = Modifier.padding(padding).padding(horizontal = 12.dp).fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = { vm.shiftMonth(-1) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Önceki ay")
+                }
+                Text(
+                    ym.format(DateTimeFormatter.ofPattern("LLLL yyyy", trLocale)),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                IconButton(onClick = { vm.shiftMonth(1) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Sonraki ay")
+                }
+            }
+
+            Row(Modifier.fillMaxWidth()) {
+                listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz").forEach {
+                    Text(
+                        it,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            padded.chunked(7).forEach { week ->
+                Row(Modifier.fillMaxWidth()) {
+                    week.forEach { d ->
+                        DayCell(
+                            date = d,
+                            kcal = d?.let { totals[it.toString()] } ?: 0,
+                            budget = vm.budget,
+                            isToday = d == today,
+                            isSelected = d == vm.selectedDate,
+                            onClick = { d?.let(onPickDay) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Kayıtlı ${recorded.size} gün · günlük ortalama $avg kcal",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                "Kırmızı: bütçe aşıldı",
+                style = MaterialTheme.typography.labelSmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onPickDay(today) }) { Text("Bugüne git") }
+                TextButton(onClick = onClose) { Text("Kapat") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayCell(
+    date: LocalDate?,
+    kcal: Int,
+    budget: Int,
+    isToday: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (date == null) {
+        Spacer(modifier.height(60.dp))
+        return
+    }
+    val shape = RoundedCornerShape(10.dp)
+    var m = modifier.height(60.dp).padding(2.dp).clip(shape)
+    if (isToday) m = m.background(MaterialTheme.colorScheme.primaryContainer)
+    if (isSelected) m = m.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+
+    Column(
+        modifier = m.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            date.dayOfMonth.toString(),
+            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
+        )
+        if (kcal > 0) {
+            Text(
+                kcal.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (kcal > budget) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+
+
+@Composable
+private fun NumberField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.filter(Char::isDigit)) },
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = modifier
+    )
+}
+
+
+@Composable
+private fun EntryDialog(
+    initial: FoodEntry?,
+    onDismiss: () -> Unit,
+    onSave: (Meal, String, Int, Int, Int, Int) -> Unit
+) {
+    var meal by remember { mutableStateOf(initial?.meal ?: Meal.BREAKFAST) }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var kcal by remember { mutableStateOf(initial?.kcal?.toString() ?: "") }
+    var protein by remember { mutableStateOf(initial?.protein?.takeIf { it > 0 }?.toString() ?: "") }
+    var carbs by remember { mutableStateOf(initial?.carbs?.takeIf { it > 0 }?.toString() ?: "") }
+    var fat by remember { mutableStateOf(initial?.fat?.takeIf { it > 0 }?.toString() ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Kalori ekle" else "Kaydı düzenle") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Meal.entries.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { m ->
+                            FilterChip(
+                                selected = meal == m,
+                                onClick = { meal = m },
+                                label = { Text(m.label) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Ne yedin? (opsiyonel)") },
+                    singleLine = true
+                )
+                NumberField("Kalori (kcal)", kcal, { kcal = it }, Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField("Protein", protein, { protein = it }, Modifier.weight(1f))
+                    NumberField("Karb", carbs, { carbs = it }, Modifier.weight(1f))
+                    NumberField("Yağ", fat, { fat = it }, Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = kcal.toIntOrNull() != null,
+                onClick = {
+                    onSave(
+                        meal, name, kcal.toInt(),
+                        protein.toIntOrNull() ?: 0,
+                        carbs.toIntOrNull() ?: 0,
+                        fat.toIntOrNull() ?: 0
+                    )
+                }
+            ) { Text(if (initial == null) "Ekle" else "Kaydet") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
+    )
+}
+
+@Composable
+private fun BudgetDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var value by remember { mutableStateOf(current.toString()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Günlük kalori bütçesi") },
+        text = { NumberField("kcal", value, { value = it }, Modifier.fillMaxWidth()) },
+        confirmButton = {
+            TextButton(
+                enabled = (value.toIntOrNull() ?: 0) > 0,
+                onClick = { onSave(value.toInt()) }
+            ) { Text("Kaydet") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
+    )
+}
