@@ -23,7 +23,7 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
     val dayEntries: List<FoodEntry>
         get() = entries.filter { it.date == selectedDate.toString() }
 
-    // "2026-11-28" -> o günün toplam kcal'i (takvim ekranı için)
+
     fun kcalByDate(): Map<String, Int> =
         entries.groupBy { it.date }.mapValues { (_, list) -> list.sumOf { it.kcal } }
 
@@ -62,4 +62,7 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
         entries = entries.filter { it.id != id }
         repo.saveEntries(entries)
     }
+
+    fun entriesOn(date: LocalDate): List<FoodEntry> =
+        entries.filter { it.date == date.toString() }
 }

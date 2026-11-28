@@ -29,8 +29,30 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.launch
 
 private val trLocale: Locale = Locale.forLanguageTag("tr-TR")
+private const val PAGE_COUNT = 100_000
+private const val START_PAGE = 50_000
+private val fullFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", trLocale)
+
+private fun dateLabel(date: LocalDate): String {
+    val today = LocalDate.now()
+    return when (date) {
+        today -> "Bugün"
+        today.minusDays(1) -> "Dün"
+        today.plusDays(1) -> "Yarın"
+        else -> date.format(
+            DateTimeFormatter.ofPattern(
+                if (date.year == today.year) "d MMM, EEE" else "d MMM yyyy",
+                trLocale
+            )
+        )
+    }
+}
 
 @Composable
 fun CalorieScreen(vm: CalorieViewModel) {
@@ -50,51 +72,75 @@ fun CalorieScreen(vm: CalorieViewModel) {
     }
 }
 
-
-
 @Composable
 private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showBudget by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FoodEntry?>(null) }
 
-    val day = vm.dayEntries
+    val base = remember { LocalDate.now() }
+    fun pageFor(date: LocalDate) = START_PAGE + ChronoUnit.DAYS.between(base, date).toInt()
+    fun dateFor(page: Int): LocalDate = base.plusDays((page - START_PAGE).toLong())
+
+    val pagerState = rememberPagerState(
+        initialPage = pageFor(vm.selectedDate),
+        pageCount = { PAGE_COUNT }
+    )
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState.settledPage) {
+        vm.selectDate(dateFor(pagerState.settledPage))
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showAdd = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Kalori ekle") }
+        bottomBar = {
+            BottomAppBar(
+                actions = {
+                    IconButton(onClick = {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Önceki gün") }
+
+                    TextButton(onClick = onOpenMonth) {
+                        Text("${dateLabel(vm.selectedDate)} ▾", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    IconButton(onClick = {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Sonraki gün") }
+                },
+                floatingActionButton = {
+                    FloatingActionButton(onClick = { showAdd = true }) {
+                        Icon(Icons.Default.Add, contentDescription = "Kalori ekle")
+                    }
+                }
             )
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                DateBar(
-                    date = vm.selectedDate,
-                    onPrev = { vm.shiftDay(-1) },
-                    onNext = { vm.shiftDay(1) },
-                    onOpenMonth = onOpenMonth
-                )
-            }
-            item { BudgetCard(day, vm.budget) { showBudget = true } }
-            Meal.entries.forEach { meal ->
-                item(key = meal.name) {
-                    MealSection(
-                        meal = meal,
-                        items = day.filter { it.meal == meal },
-                        onEdit = { editing = it },
-                        onDelete = vm::deleteEntry
-                    )
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.padding(padding).fillMaxSize()
+        ) { page ->
+            val date = dateFor(page)
+            val items = vm.entriesOn(date)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { Text(date.format(fullFmt), style = MaterialTheme.typography.titleSmall) }
+                item { BudgetCard(items, vm.budget) { showBudget = true } }
+                Meal.entries.forEach { meal ->
+                    item(key = meal.name) {
+                        MealSection(
+                            meal = meal,
+                            items = items.filter { it.meal == meal },
+                            onEdit = { editing = it },
+                            onDelete = vm::deleteEntry
+                        )
+                    }
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 
@@ -135,34 +181,6 @@ private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit) {
     }
 }
 
-@Composable
-private fun DateBar(
-    date: LocalDate,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onOpenMonth: () -> Unit
-) {
-    val today = LocalDate.now()
-    val shortFmt = DateTimeFormatter.ofPattern("d MMMM", trLocale)
-    val fullFmt = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", trLocale)
-    val label = when (date) {
-        today -> "Bugün"
-        today.minusDays(1) -> "Dün · ${date.format(shortFmt)}"
-        today.plusDays(1) -> "Yarın · ${date.format(shortFmt)}"
-        else -> date.format(fullFmt)
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Önceki gün") }
-        TextButton(onClick = onOpenMonth) {
-            Text("$label ▾", style = MaterialTheme.typography.titleMedium)
-        }
-        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Sonraki gün") }
-    }
-}
 
 @Composable
 private fun BudgetCard(day: List<FoodEntry>, budget: Int, onEdit: () -> Unit) {
