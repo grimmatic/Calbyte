@@ -17,3 +17,9 @@ data class FoodEntry(
     val carbs: Int,
     val fat: Int
 )
+
+data class Profile(
+    val isMale: Boolean,
+    val heightCm: Int,
+    val birthYear: Int
+)

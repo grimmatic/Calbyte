@@ -21,6 +21,8 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var weights by mutableStateOf(repo.loadWeights())
         private set
+    var profile by mutableStateOf(repo.loadProfile())
+        private set
 
     val dayEntries: List<FoodEntry>
         get() = entries.filter { it.date == selectedDate.toString() }
@@ -77,4 +79,16 @@ class CalorieViewModel(app: Application) : AndroidViewModel(app) {
         weights = weights - date.toString()
         repo.saveWeights(weights)
     }
+
+    fun saveProfile(p: Profile) {
+        profile = p
+        repo.saveProfile(p)
+    }
+
+    val tdee: Int?
+        get() {
+            val p = profile ?: return null
+            val kg = Insights.latestWeight(weights) ?: return null
+            return Insights.tdee(p, kg)
+        }
 }

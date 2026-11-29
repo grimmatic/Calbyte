@@ -11,6 +11,23 @@ class CalorieRepository(context: Context) {
         get() = prefs.getInt("budget", 2000)
         set(value) { prefs.edit().putInt("budget", value).apply() }
 
+    fun loadProfile(): Profile? {
+        if (!prefs.contains("p_height")) return null
+        return Profile(
+            isMale = prefs.getBoolean("p_male", true),
+            heightCm = prefs.getInt("p_height", 0),
+            birthYear = prefs.getInt("p_birth_year", 0)
+        )
+    }
+
+    fun saveProfile(p: Profile) {
+        prefs.edit()
+            .putBoolean("p_male", p.isMale)
+            .putInt("p_height", p.heightCm)
+            .putInt("p_birth_year", p.birthYear)
+            .apply()
+    }
+
     fun loadWeights(): Map<String, Double> {
         val o = JSONObject(prefs.getString("weights", "{}") ?: "{}")
         return o.keys().asSequence().associateWith { o.getDouble(it) }

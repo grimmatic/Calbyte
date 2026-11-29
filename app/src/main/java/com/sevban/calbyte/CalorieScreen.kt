@@ -32,6 +32,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Settings
 
 internal val trLocale: Locale = Locale.forLanguageTag("tr-TR")
 
@@ -39,7 +40,7 @@ private const val PAGE_COUNT = 100_000
 private const val START_PAGE = 50_000
 private val fullFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", trLocale)
 
-private enum class Screen { DAY, MONTH, WEIGHT }
+private enum class Screen { DAY, MONTH, WEIGHT, SETTINGS }
 
 private fun dateLabel(date: LocalDate): String {
     val today = LocalDate.now()
@@ -66,7 +67,8 @@ fun CalorieScreen(vm: CalorieViewModel) {
         Screen.DAY -> DayScreen(
             vm = vm,
             onOpenMonth = { screen = Screen.MONTH },
-            onOpenWeight = { screen = Screen.WEIGHT }
+            onOpenWeight = { screen = Screen.WEIGHT },
+            onOpenSettings = { screen = Screen.SETTINGS }
         )
         Screen.MONTH -> MonthScreen(
             vm = vm,
@@ -74,12 +76,18 @@ fun CalorieScreen(vm: CalorieViewModel) {
             onOpenWeight = { screen = Screen.WEIGHT }
         )
         Screen.WEIGHT -> WeightScreen(vm = vm, onClose = { screen = Screen.DAY })
+        Screen.SETTINGS -> SettingsScreen(vm = vm, onClose = { screen = Screen.DAY })
     }
 }
 
 
 @Composable
-private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit, onOpenWeight: () -> Unit) {
+private fun DayScreen(
+    vm: CalorieViewModel,
+    onOpenMonth: () -> Unit,
+    onOpenWeight: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     var showAdd by remember { mutableStateOf(false) }
     var showBudget by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FoodEntry?>(null) }
@@ -115,6 +123,8 @@ private fun DayScreen(vm: CalorieViewModel, onOpenMonth: () -> Unit, onOpenWeigh
                     IconButton(onClick = {
                         scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                     }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Sonraki gün") }
+
+                    IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Profil") }
                 },
                 floatingActionButton = {
                     FloatingActionButton(onClick = { showAdd = true }) {
@@ -423,7 +433,7 @@ private fun DayCell(
 
 
 @Composable
-private fun NumberField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal  fun NumberField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     OutlinedTextField(
         value = value,
         onValueChange = { onChange(it.filter(Char::isDigit)) },
